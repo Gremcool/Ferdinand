@@ -1,0 +1,21 @@
+[server]
+headless = true
+# Railway terminates HTTPS in front of the app; these two avoid 403 errors on file uploads behind its proxy.
+enableCORS = false
+enableXsrfProtection = false
+maxUploadSize = 200
+enableStaticServing = true
+
+[browser]
+gatherUsageStats = false
+
+[theme]
+base = "light"
+primaryColor = "#0072D0"
+backgroundColor = "#EEF3F8"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#1B2733"
+baseRadius = "large"
+showWidgetBorder = false
+showSidebarBorder = false
+baseFontSize = 14

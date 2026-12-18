@@ -1,0 +1,7 @@
+local.db*
+__pycache__/
+*.html
+!lines_view.html
+.venv/
+static/docs/
+static/uploads/
