@@ -42,6 +42,8 @@ table.L td{overflow-wrap:break-word}
 .doc{max-width:none}
 .st{display:inline-flex;align-items:center;gap:6px;font-weight:600;font-size:12px}
 .st::before{content:"";width:8px;height:8px;border-radius:50%;background:currentColor}
+.dok{color:var(--ok);font-weight:500}
+.st.up{color:var(--blue)}
 .st.ok{color:var(--ok)}.st.open{color:var(--amber-ink)}.st.part{color:var(--blue)}
 .st.open::before{background:var(--amber)}
 td .mut b{font-weight:600}
@@ -61,7 +63,7 @@ td .mut b{font-weight:600}
 <main>
 <div class="tb"><input id="q" placeholder="Search material, description, document number, plant&hellip;">
 <select id="fa"><option value="">All appendices</option><option value="A1">Appendix 1</option><option value="A2">Appendix 2</option><option value="A3">Appendix 3</option></select>
-<select id="fs"><option value="">All statuses</option><option value="ok">Supported</option><option value="todo">Still to support</option><option value="part">Partly supported</option></select>
+<select id="fs"><option value="">All statuses</option><option value="ok">Supported</option><option value="todo">Still to support</option><option value="part">Partly supported</option><option value="up">Documents uploaded</option></select>
 <select id="fp"><option value="">All plants</option></select><select id="fd"><option value="">All departments</option></select>
 <button class="b s" onclick="resetF()">Clear filters</button><span class="mut" id="cnt"></span></div>
 <div id="out"></div>
@@ -75,14 +77,14 @@ const APPS={"A1":"Appendix 1 - Inventory","A2":"Appendix 2 - Other operating exp
 const BASE='/app/static/';
 const fmt=v=>v==null||v===''?'':(v<0?'-':'')+Math.abs(v).toLocaleString('en-US',{maximumFractionDigits:0});
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const LBL={ok:'Supported',part:'Partly supported',open:'Still to support'};
-const todo=x=>x.grp!=='ok';
+const LBL={ok:'Supported',part:'Partly supported',open:'Still to support',up:'Documents uploaded'};
+const todo=x=>x.grp==='open'||x.grp==='part';
 const fileUrl=f=>BASE+f.split('/').map(encodeURIComponent).join('/');
 const urlOf=o=>fileUrl(o.f)+(o.mime==='application/pdf'?'#page='+o.pg:'');
 const pl=x=>x.plant?(x.plant+' '+(x.pname||'')).trim():'(no plant)';
 const COLS=['Line','Plant','Document / date','Material','MvT','Quantity','Value FRW','Amount in list','Status','Missing document','Responsible department','Supporting documents'];
 let CF={};
-function cellText(x,i){switch(i){case 0:return APPS[x.app]+' '+x.sec+' S/N '+x.sn;case 1:return pl(x);case 2:return x.doc+' '+x.date+' '+(x.ref||'');case 3:return [x.mat,x.desc,x.batch,x.wbs].join(' ');case 4:return x.mvt;case 5:return x.qty;case 6:return x.val;case 7:return x.amt;case 8:return LBL[x.grp]+' '+x.st;case 9:return x.miss;case 10:return x.grp==='ok'?'':x.dept;case 11:return x.docs.map(d=>(d.name||d.f)+' '+d.dl).join(' ');}}
+function cellText(x,i){switch(i){case 0:return APPS[x.app]+' '+x.sec+' S/N '+x.sn;case 1:return pl(x);case 2:return x.doc+' '+x.date+' '+(x.ref||'');case 3:return [x.mat,x.desc,x.batch,x.wbs].join(' ');case 4:return x.mvt;case 5:return x.qty;case 6:return x.val;case 7:return x.amt;case 8:return LBL[x.grp]+' '+x.st;case 9:return x.miss||(x.docs.length?'Documents uploaded':'');case 10:return x.grp==='ok'?'':x.dept;case 11:return x.docs.map(d=>(d.name||d.f)+' '+d.dl).join(' ');}}
 function matchCF(x){for(const [i,v] of Object.entries(CF)){const f=(v||'').trim();if(!f)continue;const c=cellText(x,+i);
  const m=f.match(/^([<>=])\s*(-?[\d,.]+)$/);if(m&&typeof c==='number'){const n=parseFloat(m[2].replace(/,/g,''));if(m[1]==='>'&&!(c>n))return false;if(m[1]==='<'&&!(c<n))return false;if(m[1]==='='&&c!==n)return false;continue;}
  const s=String(c??'').toLowerCase();if(f.startsWith('!')){if(f.length>1&&s.includes(f.slice(1).toLowerCase()))return false;}else if(!s.includes(f.toLowerCase()))return false;}return true;}
@@ -91,11 +93,11 @@ function render(){const q=document.getElementById('q').value.trim().toLowerCase(
  const r=ROWS.filter(x=>(!fa||x.app===fa)&&(!fs||(fs==='todo'?todo(x):x.grp===fs))&&(!fp||pl(x)===fp)&&(!fd||(x.dept===fd&&todo(x)))&&(!q||COLS.map((c,i)=>cellText(x,i)).join(' ').toLowerCase().includes(q))&&matchCF(x));
  document.getElementById('cnt').textContent=r.length+' of '+ROWS.length+' lines';
  let h='';['A1','A2','A3'].forEach(a=>{const rr=r.filter(x=>x.app===a);if(!rr.length)return;
-  h+=`<h2>${esc(APPS[a])}<small>${rr.length} lines</small></h2><table class="L"><thead><tr>${COLS.map(c=>`<th>${c}</th>`).join('')}</tr><tr class="cfr">${COLS.map((c,i)=>`<th><input class="cf" data-c="${i}" value="${esc(CF[i]||'')}" placeholder="Filter" oninput="CF[${i}]=this.value;syncCF(${i},this.value);render2()"></th>`).join('')}</tr></thead><tbody>`+
+  h+=`<h2>${esc(APPS[a])}<small>${rr.length} ${rr.length===1?'line':'lines'}</small></h2><table class="L"><thead><tr>${COLS.map(c=>`<th>${c}</th>`).join('')}</tr><tr class="cfr">${COLS.map((c,i)=>`<th><input class="cf" data-c="${i}" value="${esc(CF[i]||'')}" placeholder="Filter" oninput="CF[${i}]=this.value;syncCF(${i},this.value);render2()"></th>`).join('')}</tr></thead><tbody>`+
   rr.map(x=>`<tr><td><b>${esc(x.sec)}</b> &middot; S/N ${x.sn}</td><td>${esc(x.plant)}<div class="mut">${esc(x.pname)}</div></td><td>${esc(x.doc)}<div class="mut">${esc(x.date)}${x.ref?' &middot; '+esc(x.ref):''}</div></td>
   <td>${x.mat?esc(x.mat)+'<div>'+esc(x.desc)+'</div>':'<span class="mut">&mdash;</span>'}${x.batch?'<div class="mut">Batch '+esc(x.batch)+'</div>':''}${x.wbs?'<div class="mut">'+esc(x.wbs)+'</div>':''}</td>
   <td>${esc(x.mvt)}</td><td class="n">${fmt(x.qty)}</td><td class="n">${fmt(x.val)}</td><td class="n">${fmt(x.amt)}</td>
-  <td><span class="st ${x.grp}">${LBL[x.grp]}</span><div class="mut">${esc(x.st)}</div></td><td>${x.miss?'<span class="miss">'+esc(x.miss)+'</span>':'<span class="mut">&mdash;</span>'}</td><td>${x.grp==='ok'||!x.dept?'<span class="mut">&mdash;</span>':esc(x.dept)}</td>
+  <td><span class="st ${x.grp}">${LBL[x.grp]}</span><div class="mut">${esc(x.st)}</div></td><td>${x.miss?'<span class="miss">'+esc(x.miss)+'</span>':(x.docs.length?'<span class="dok">Documents uploaded</span>':'<span class="mut">&mdash;</span>')}</td><td>${x.grp==='ok'||!x.dept?'<span class="mut">&mdash;</span>':esc(x.dept)}</td>
   <td>${x.docs.length?x.docs.map((o,j)=>docHtml(x,j,o)).join(''):'<span class="mut">No document yet</span>'}</td></tr>`).join('')+'</tbody></table>';});
  document.getElementById('out').innerHTML=h||'<p class="mut">No line matches.</p>';}
 let rt;function render2(){clearTimeout(rt);rt=setTimeout(()=>{const a=document.activeElement,c=a&&a.dataset?a.dataset.c:null,p=a&&a.selectionStart;render();if(c!=null){const e=document.querySelector(`.cf[data-c="${c}"]`);if(e){e.focus();try{e.setSelectionRange(p,p);}catch(_){}}}},200);}

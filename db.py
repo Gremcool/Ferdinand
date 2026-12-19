@@ -71,15 +71,27 @@ EDITABLE = {
     "grp": "Status", "st": "Status note", "miss": "Missing document",
     "resp": "Responsible", "dept": "Department", "cmt": "Comment",
 }
-GRP_LABEL = {"ok": "Supported", "part": "Partly supported", "open": "Still to support"}
+GRP_LABEL = {"ok": "Supported", "part": "Partly supported", "open": "Still to support", "up": "Documents uploaded"}
 
 
 def database_path() -> str:
-    """SQLite file. On Railway mount a Volume at /data so it survives redeploys."""
+    """SQLite file. On Railway it lives on the attached Volume so it survives redeploys."""
     p = os.environ.get("DB_PATH", "").strip()
     if p:
         return p
+    vol = os.environ.get("RAILWAY_VOLUME_MOUNT_PATH", "").strip()
+    if vol:
+        return os.path.join(vol, "oag_batch1.db")
     return "/data/oag_batch1.db" if os.path.isdir("/data") else "local.db"
+
+
+def persistence_warning():
+    """On Railway without a Volume the file is erased at every deploy: say so loudly."""
+    on_railway = any(k.startswith("RAILWAY_") for k in os.environ)
+    if not on_railway or os.environ.get("DB_PATH") or os.environ.get("RAILWAY_VOLUME_MOUNT_PATH"):
+        return None
+    return ("No Volume is attached to this Railway service, so ALL DATA IS ERASED at every deploy. "
+            "In Railway open the service, Settings, Volumes, Add Volume (mount path /data), then reload this page.")
 
 
 def make_engine():
@@ -224,3 +236,56 @@ def remove_upload(eng, upload_id, who, reason=""):
         c.execute(update(uploads).where(uploads.c.id == upload_id).values(
             removed=True, removed_by=who, removed_at=_now(), reason=reason, data=None))
         _log(c, who, "Removed", r[0], r[1] + (f" ({reason})" if reason else ""))
+
+
+def mark_uploaded(eng, row_id, who):
+    """A document was attached in the app: the line is no longer 'missing' something."""
+    with eng.connect() as c:
+        r = c.execute(select(rows.c.grp).where(rows.c.id == row_id)).first()
+    if r and r[0] in ("open", "part"):
+        from zoneinfo import ZoneInfo
+        today = dt.datetime.now(ZoneInfo("Africa/Kigali")).strftime("%d/%m/%Y")
+        update_row(eng, row_id, {"grp": "up", "st": f"Uploaded by {who} on {today}, awaiting review", "miss": ""}, who)
+
+
+def after_remove(eng, row_id, who):
+    """If the last uploaded document of a 'Documents uploaded' line is removed, it needs one again."""
+    with eng.connect() as c:
+        left = c.execute(select(func.count()).select_from(uploads).where(
+            uploads.c.row_id == row_id, uploads.c.removed.is_(False))).scalar()
+        g = c.execute(select(rows.c.grp).where(rows.c.id == row_id)).scalar()
+    if not left and g == "up":
+        update_row(eng, row_id, {"grp": "open", "st": "Document removed",
+                                 "miss": "Supporting document to be uploaded again"}, who)
+
+
+def backup_to(path):
+    """Consistent copy of the whole database (lines, documents, uploads, history)."""
+    import sqlite3
+    src = sqlite3.connect(database_path())
+    dst = sqlite3.connect(path)
+    with dst:
+        src.backup(dst)
+    dst.close()
+    src.close()
+
+
+def restore_from(path):
+    """Replace the live data with a backup file. Raises ValueError if it is not one of ours."""
+    import sqlite3
+    src = sqlite3.connect(path)
+    try:
+        have = {r[0] for r in src.execute("select name from sqlite_master where type='table'")}
+        if not {"rows", "row_docs", "documents", "uploads", "history"} <= have:
+            raise ValueError("This is not a backup made by this app.")
+        dst = sqlite3.connect(database_path())
+        with dst:
+            src.backup(dst)
+        dst.close()
+    finally:
+        src.close()
+
+
+def upload_row(eng, upload_id):
+    with eng.connect() as c:
+        return c.execute(select(uploads.c.row_id).where(uploads.c.id == upload_id)).scalar()

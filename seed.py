@@ -63,23 +63,26 @@ def load(path, eng, log=print):
 
     with eng.begin() as c:
         have = {r[0] for r in c.execute(select(db.rows.c.id))}
-        n = 0
+        links = {(r[0], r[1], r[2]) for r in c.execute(
+            select(db.row_docs.c.row_id, db.row_docs.c.dk, db.row_docs.c.label))}
+        n = nd = 0
         for pos, r in enumerate(lines):
-            if r["id"] in have:
-                continue
-            c.execute(insert(db.rows).values(
-                id=r["id"], pos=pos, app=r["app"], sec=r["sec"], sn=r["sn"], doc=r["doc"],
-                ref=r["ref"], doc_date=r["date"], amt=r["amt"], plant=r["plant"],
-                pname=r["pname"], mat=r["mat"], descr=r["desc"], mvt=r["mvt"],
-                batch=r["batch"], qty=r["qty"], val=r["val"], wbs=r["wbs"], typ=r["typ"],
-                cat=r["cat"], cmt=r["cmt"], st=r["st"], grp=r["grp"], miss=r["miss"],
-                resp=r["resp"], dept=r["dept"]))
-            for d in r["docs"]:
-                c.execute(insert(db.row_docs).values(
-                    row_id=r["id"], dk=d["f"], pg=d["pg"], label=d["dl"],
-                    mime=d["mime"], src=d["src"], cp=d.get("cp")))
-            n += 1
-        log(f"Inserted {n} lines")
+            if r["id"] not in have:                      # new line: insert it; existing lines are never changed
+                c.execute(insert(db.rows).values(
+                    id=r["id"], pos=pos, app=r["app"], sec=r["sec"], sn=r["sn"], doc=r["doc"],
+                    ref=r["ref"], doc_date=r["date"], amt=r["amt"], plant=r["plant"],
+                    pname=r["pname"], mat=r["mat"], descr=r["desc"], mvt=r["mvt"],
+                    batch=r["batch"], qty=r["qty"], val=r["val"], wbs=r["wbs"], typ=r["typ"],
+                    cat=r["cat"], cmt=r["cmt"], st=r["st"], grp=r["grp"], miss=r["miss"],
+                    resp=r["resp"], dept=r["dept"]))
+                n += 1
+            for d in r["docs"]:                          # add document links that are not there yet
+                if (r["id"], d["f"], d["dl"]) not in links:
+                    c.execute(insert(db.row_docs).values(
+                        row_id=r["id"], dk=d["f"], pg=d["pg"], label=d["dl"],
+                        mime=d["mime"], src=d["src"], cp=d.get("cp")))
+                    nd += 1
+        log(f"Added {n} new lines and {nd} new document links; existing lines were not changed")
 
     mime_of = {d["f"]: d["mime"] for r in lines for d in r["docs"]}
     for name in sorted(need):                      # one transaction per file

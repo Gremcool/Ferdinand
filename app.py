@@ -72,8 +72,9 @@ h5{font-size:.95rem!important;font-weight:600!important;margin:0!important;paddi
 .apg .row b{display:flex;justify-content:space-between;gap:10px;font-weight:500;font-size:.84rem;margin-bottom:5px}
 .apg .row b span:last-child{color:var(--mut)}
 .apg .row+.row{margin-top:11px}
-.apg .trk{height:7px;border-radius:99px;background:#E7EDF4}
-.apg .trk i{display:block;height:100%;border-radius:99px;background:var(--blue)}
+.apg .trk{height:7px;border-radius:99px;background:#E7EDF4;display:flex;overflow:hidden}
+.apg .trk i{display:block;height:100%;background:var(--blue)}
+.apg .trk i.up{background:#8FC0EC}
 .upd{font-size:.74rem;color:var(--mut);text-align:right}
 
 /* panels */
@@ -113,6 +114,7 @@ a.abtn{display:inline-block;font-size:.76rem;font-weight:600;padding:3px 12px;bo
 .chip::before{content:"";width:8px;height:8px;border-radius:50%;background:currentColor}
 .chip.ok{color:var(--ok)}.chip.part{color:var(--blue)}.chip.open{color:var(--amber-ink)}
 .chip.open::before{background:var(--amber)}
+.chip.up{color:var(--blue)}
 .dline{background:#fff;border-radius:14px;padding:8px 14px;font-size:.84rem}
 .dline small{color:var(--mut);display:block;font-size:.74rem}
 
@@ -123,6 +125,10 @@ a.abtn{display:inline-block;font-size:.76rem;font-weight:600;padding:3px 12px;bo
 table.h{border-collapse:separate;border-spacing:0 4px;width:100%;font-size:.8rem}
 table.h th{text-align:left;color:var(--mut);font-weight:600;padding:4px 10px}
 table.h td{background:#fff;padding:8px 10px;vertical-align:top}
+table.h th,table.h td{border:0!important}
+table.h thead tr{background:transparent!important}
+table.h tbody tr{background:transparent!important}
+[data-testid="stExpander"] details{border:0!important;background:#fff;border-radius:16px}
 table.h td:first-child{border-radius:12px 0 0 12px}table.h td:last-child{border-radius:0 12px 12px 0}
 @media (max-width:900px){.tiles{grid-template-columns:1fr 1fr}.block-container{padding:.6rem .8rem}}
 </style>
@@ -133,6 +139,9 @@ st.markdown(f"""
 <div class="tt"><b>Batch one queries</b><span>OAG audit FY2025/26, Appendices 1, 2 and 3 (all other lines were cleared by the auditors)</span></div>
 <div class="lv"><i></i>Live</div></div>
 """, unsafe_allow_html=True)
+_warn = db.persistence_warning()
+if _warn:
+    st.error(_warn)
 
 
 @st.cache_resource
@@ -193,7 +202,7 @@ def frame(data, upc=None):
     df = pd.DataFrame(data)
     df["plant_lbl"] = df.apply(plant_label, axis=1)
     df["abs_amt"] = df["amt"].abs().fillna(0)
-    df["todo"] = df["grp"] != "ok"
+    df["todo"] = df["grp"].isin(["open", "part"])
     if upc is not None:
         df["uploads"] = df["id"].map(upc).fillna(0).astype(int)
     return df
@@ -213,7 +222,9 @@ def remove_dialog(upload_id, name, me):
     reason = st.text_input("Reason for removing (optional)")
     a, b = st.columns(2)
     if a.button("Remove", type="primary", width="stretch"):
+        row_of = db.upload_row(eng, upload_id)
         db.remove_upload(eng, upload_id, me, reason.strip())
+        db.after_remove(eng, row_of, me)
         files.delete_upload(upload_id, name)
         touch()
         st.rerun()
@@ -318,6 +329,7 @@ def dashboard():
     todo = df[df["todo"]].sort_values("abs_amt", ascending=False)
     n_all, n_ok = len(df), int((df["grp"] == "ok").sum())
     n_part, n_open = int((df["grp"] == "part").sum()), int((df["grp"] == "open").sum())
+    n_up = int((df["grp"] == "up").sum())
     value_todo = todo["abs_amt"].sum()
 
     st.markdown(f"""<div class="tiles">
@@ -325,18 +337,21 @@ def dashboard():
 <div class="tile"><b>{n_ok}</b><span>Supported, {100 * n_ok / n_all:.0f}% of lines</span></div>
 <div class="tile"><b>{n_open + n_part}</b><span>Still to support</span></div>
 <div class="tile"><b>{fmt(value_todo)}</b><span>FRW still to support</span></div>
-<div class="tile"><b>{sum(upc.values())}</b><span>Added in this app, to review</span></div></div>
+<div class="tile"><b>{n_up}</b><span>Documents uploaded, to review</span></div></div>
 <div class="upd">Updated {dt.datetime.now(TZ):%H:%M:%S}, refreshes every {REFRESH}</div>""", unsafe_allow_html=True)
 
     left, right = st.columns([5, 6], gap="medium")
     with left:
         with st.container(key="appg"):
-            rows = "".join(
-                f'<div class="row"><b><span>{esc(APPS[a])}</span><span>{int(((df["app"] == a) & ~df["todo"]).sum())} of '
-                f'{int((df["app"] == a).sum())} supported</span></b><div class="trk"><i style="width:'
-                f'{100 * ((df["app"] == a) & ~df["todo"]).sum() / max(1, (df["app"] == a).sum()):.1f}%"></i></div></div>'
-                for a in APPS)
-            st.markdown(f'<div class="rh"><b>Progress by appendix</b><span>Lines with their supporting documents.</span></div>'
+            def _apg(a):
+                tot = max(1, int((df["app"] == a).sum()))
+                ok = int(((df["app"] == a) & (df["grp"] == "ok")).sum())
+                up = int(((df["app"] == a) & (df["grp"] == "up")).sum())
+                txt = f"{ok} of {tot} supported" + (f", {up} uploaded" if up else "")
+                return (f'<div class="row"><b><span>{esc(APPS[a])}</span><span>{txt}</span></b><div class="trk">'
+                        f'<i style="width:{100 * ok / tot:.1f}%"></i><i class="up" style="width:{100 * up / tot:.1f}%"></i></div></div>')
+            rows = "".join(_apg(a) for a in APPS)
+            st.markdown(f'<div class="rh"><b>Progress by appendix</b><span>Dark: supported. Light: documents uploaded, waiting for review.</span></div>'
                         f'<div class="apg">{rows}</div>', unsafe_allow_html=True)
         with st.container(key="sheets"):
             st.markdown('<div class="rh"><b>Lines still to support</b><span>Open a line to update it or attach its document.</span></div>',
@@ -508,6 +523,7 @@ def update_view():
                  blobs[f.name]) for f in up], me)
             for uid, name in ids_:
                 files.write_upload(uid, name, blobs[name])
+            db.mark_uploaded(eng, r["id"], me)
             ss.upl_ver += 1
             touch()
             st.toast(f"{len(up)} document(s) attached")
@@ -536,9 +552,9 @@ highlights: they show the posting and the opposite posting that nets it off.</di
 <b>&minus;</b> stock out. <i>Amount in list</i> is the amount as it appears in the auditors' query. WBS is shown as recorded in SAP.</div>
 <div class="note"><b class="h">6. Update a line or add a document</b>Open <b>Update a line</b>, type your name and position, choose the
 line, then change its status, note, missing document, responsible person or department and click <b>Save changes</b>, and/or
-upload a document and click <b>Attach to this line</b>. Documents added this way appear in <b>Lines and documents</b> immediately.
+upload a document and click <b>Attach to this line</b>. Documents added this way appear in <b>Lines and documents</b> immediately. When you attach a document to a line that is still to support, its status changes to <b>Documents uploaded</b> and the missing-document text is cleared; the Inventory Monitoring Unit then reviews it and marks the line <b>Supported</b>.
 To remove a document you attached by mistake, click <b>Remove</b> next to it. Every change is recorded in <b>History</b> with the
-date, time and name.</div>
+date, time and name. <b>History</b> also has <b>Data safety</b>: download a backup, or add lines and documents from a newer package without losing any edits.</div>
 <div class="note"><b class="h">7. Compiled PDF</b>The page shown as <i>compiled PDF page</i> under a document refers to the file
 <b>All supporting documents - Batch one (compiled).pdf</b> in the package: every document in one PDF with bookmarks per line.</div>
 <div class="note"><b class="h">If a document does not open</b>Reload the page and try again. If it still fails, tell the Inventory
@@ -552,14 +568,76 @@ def history_view():
     hist = db.load_history(eng)
     if not hist:
         st.caption("No edits, uploads or removals yet.")
-        return
-    by_id = {x["id"]: x for x in data}
-    rows = "".join(
-        f"<tr><td>{esc(when(h['ts']))}</td><td>{esc(h['action'])}</td>"
-        f"<td>{esc(line_label(by_id[h['row_id']]) if h['row_id'] in by_id else '')}</td>"
-        f"<td>{esc(h['who'] or '')}</td><td>{esc(h['detail'] or '').replace(chr(10), '<br>')}</td></tr>" for h in hist)
-    st.markdown(f'<table class="h"><thead><tr><th>When</th><th>Action</th><th>Line</th><th>By</th><th>Detail</th></tr></thead>'
-                f'<tbody>{rows}</tbody></table>', unsafe_allow_html=True)
+    else:
+        by_id = {x["id"]: x for x in data}
+        rows = "".join(
+            f"<tr><td>{esc(when(h['ts']))}</td><td>{esc(h['action'])}</td>"
+            f"<td>{esc(line_label(by_id[h['row_id']]) if h['row_id'] in by_id else '')}</td>"
+            f"<td>{esc(h['who'] or '')}</td><td>{esc(h['detail'] or '').replace(chr(10), '<br>')}</td></tr>" for h in hist)
+        st.markdown(f'<table class="h"><thead><tr><th>When</th><th>Action</th><th>Line</th><th>By</th><th>Detail</th></tr></thead>'
+                    f'<tbody>{rows}</tbody></table>', unsafe_allow_html=True)
+    data_safety()
+
+
+def data_safety():
+    import tempfile
+
+    import seed
+    st.markdown("##### Data safety")
+    st.caption(f"All edits, uploads and documents are stored in {db.database_path()}. Updating the app code on GitHub "
+               "and redeploying does not change them, as long as the Railway Volume is attached.")
+    c1, c2 = st.columns(2, gap="medium")
+    with c1:
+        st.markdown("**Back up**")
+        st.caption("A full copy of the data (lines, documents, uploads, History). Keep it somewhere safe.")
+        if st.button("Prepare backup", key="bk_prep"):
+            with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as tmp:
+                name = tmp.name
+            try:
+                with st.spinner("Preparing backup…"):
+                    db.backup_to(name)
+                    ss.backup_bytes = Path(name).read_bytes()
+                    ss.backup_name = f"oag-backup-{dt.datetime.now(TZ):%Y%m%d-%H%M}.db"
+            finally:
+                os.unlink(name)
+        if ss.get("backup_bytes"):
+            st.download_button(f"Download {ss.backup_name} ({len(ss.backup_bytes) / 1e6:.0f} MB)", ss.backup_bytes,
+                               file_name=ss.backup_name, mime="application/octet-stream", type="primary")
+    with c2:
+        st.markdown("**Add from a newer package**")
+        st.caption("Adds new lines and documents from a package zip. Lines that already exist are never changed, "
+                   "so no edits or uploads are lost.")
+        pk = st.file_uploader("Package (.zip)", type=["zip"], key="merge_zip")
+        if pk and st.button("Add new lines and documents", key="merge_go"):
+            msgs = []
+            with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tmp:
+                tmp.write(pk.getbuffer())
+            try:
+                with st.spinner("Adding…"):
+                    seed.load(tmp.name, eng, log=msgs.append)
+                ensure_static.clear()
+                touch()
+                st.success(msgs[-2] if len(msgs) > 1 else "Done.")
+            except Exception as e:
+                st.error(f"Could not read that file: {e}")
+            finally:
+                os.unlink(tmp.name)
+    with st.expander("Restore from a backup"):
+        st.warning("This replaces ALL current data with the backup. Download a backup first if unsure.")
+        bk = st.file_uploader("Backup file (.db)", type=["db"], key="restore_db")
+        ok = st.checkbox("I understand this replaces the current data", key="restore_ok")
+        if bk and ok and st.button("Restore this backup", key="restore_go", type="primary"):
+            with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as tmp:
+                tmp.write(bk.getbuffer())
+            try:
+                db.restore_from(tmp.name)
+                ensure_static.clear()
+                touch()
+                st.success("Backup restored.")
+            except Exception as e:
+                st.error(str(e))
+            finally:
+                os.unlink(tmp.name)
 
 
 {"Dashboard": dashboard, "Lines and documents": lines_view, "Update a line": update_view,
